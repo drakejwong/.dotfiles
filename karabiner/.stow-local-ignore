@@ -1,0 +1,5 @@
+# Installed as a mutable copy by install.sh because Karabiner-Elements writes to it.
+^/\.config/karabiner/karabiner\.json$
+\.DS_Store
+\.git
+\.gitignore

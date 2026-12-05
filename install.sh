@@ -17,41 +17,73 @@ esac
 DOTFILES_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 PIBERT_DIR="$HOME/.pibert"
 BACKUP_DIR="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
-PACKAGES=(mise git jj nvim starship zsh herdr)
+PACKAGES=(mise git jj nvim starship zsh herdr rex)
 if [[ $OS == macos ]]; then
-	PACKAGES+=(ghostty karabiner yabai skhd)
+	PACKAGES+=(ghostty yabai skhd)
 fi
 
-backup_and_link() {
-	local source=$1 target=$2 relative
-	mkdir -p "$(dirname "$target")"
-
-	if [[ -e "$target" || -L "$target" ]]; then
-		if [[ "$target" -ef "$source" ]]; then
-			return
-		fi
-		relative=${target#"$HOME"/}
-		mkdir -p "$BACKUP_DIR/$(dirname "$relative")"
-		mv "$target" "$BACKUP_DIR/$relative"
-		printf 'Backed up %s -> %s\n' "$target" "$BACKUP_DIR/$relative"
+install_stow() {
+	if command -v stow >/dev/null 2>&1; then
+		return
 	fi
-
-	ln -s "$source" "$target"
-	printf 'Linked %s -> %s\n' "$target" "$source"
+	if [[ $OS == macos ]]; then
+		command -v brew >/dev/null 2>&1 || {
+			printf 'Homebrew is required to install GNU Stow on macOS.\n' >&2
+			exit 1
+		}
+		HOMEBREW_NO_AUTO_UPDATE=1 brew install stow
+		return
+	fi
+	printf 'GNU Stow is required. Install stow with your package manager, then retry.\n' >&2
+	exit 1
 }
 
-link_package() {
+prepare_stow_target() {
+	local source=$1 target=$2 relative link
+	[[ -e $target || -L $target ]] || return 0
+
+	if [[ $target -ef $source ]]; then
+		if [[ -L $target ]]; then
+			link=$(readlink "$target")
+			# Replace legacy absolute symlinks so Stow owns the link.
+			if [[ $link == /* ]]; then
+				rm "$target"
+			fi
+		fi
+		return 0
+	fi
+
+	if [[ -f $target && ! -L $target ]] && cmp -s "$source" "$target"; then
+		rm "$target"
+		return 0
+	fi
+
+	relative=${target#"$HOME"/}
+	mkdir -p "$BACKUP_DIR/$(dirname "$relative")"
+	mv "$target" "$BACKUP_DIR/$relative"
+	printf 'Backed up %s -> %s\n' "$target" "$BACKUP_DIR/$relative"
+}
+
+stow_package() {
 	local package=$1 package_dir="$DOTFILES_DIR/$1" source relative
 	[[ -d "$package_dir" ]] || return
 	while IFS= read -r -d '' source; do
 		relative=${source#"$package_dir"/}
-		case "$package/$relative" in
-		herdr/.config/herdr/config.toml | karabiner/.config/karabiner/karabiner.json)
+		case "$relative" in
+		.stow-local-ignore | .DS_Store | .gitignore | */.DS_Store | */.gitignore)
 			continue
 			;;
 		esac
-		backup_and_link "$source" "$HOME/$relative"
+		case "$package/$relative" in
+		herdr/.config/herdr/config.toml | karabiner/.config/karabiner/karabiner.json | nvim/tests/*)
+			continue
+			;;
+		esac
+		prepare_stow_target "$source" "$HOME/$relative"
 	done < <(find "$package_dir" -type f -print0)
+
+	stow --no-folding --restow --dir="$DOTFILES_DIR" --target="$HOME" "$package"
+	printf 'Stowed %s\n' "$package"
 }
 
 install_mutable_config() {
@@ -97,7 +129,7 @@ prune_retired_links() {
 	for target in "${targets[@]}"; do
 		if [[ -L $target && ! -e $target ]]; then
 			link=$(readlink "$target")
-			if [[ $link == "$DOTFILES_DIR/"* ]]; then
+			if [[ $link == "$DOTFILES_DIR/"* || $link == *".dotfiles/"* ]]; then
 				rm "$target"
 				printf 'Removed obsolete link %s\n' "$target"
 			fi
@@ -249,8 +281,9 @@ install_herdr() {
 }
 
 migrate_zsh_secret
+install_stow
 for package in "${PACKAGES[@]}"; do
-	link_package "$package"
+	stow_package "$package"
 done
 install_mutable_config "$DOTFILES_DIR/herdr/.config/herdr/config.toml" "$HOME/.config/herdr/config.toml"
 if [[ $OS == macos ]]; then

@@ -1,0 +1,5 @@
+# Installed as a mutable copy by install.sh because Herdr writes to it.
+^/\.config/herdr/config\.toml$
+\.DS_Store
+\.git
+\.gitignore
